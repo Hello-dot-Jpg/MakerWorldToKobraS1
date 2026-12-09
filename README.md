@@ -9,12 +9,12 @@ Also includes a separate filament-preset conversion, install and rollback tool.
 **New here? [Start with the picture guide](USING_THE_APP.md).**
 Short steps, big pictures, and the extra settings on a separate page.
 
-Download the **0.4.1 beta Windows ZIP** from this repository's **Releases** page,
-extract it, and run `S1Optimizer-0.4.1-beta.exe`. No Python installation needed.
+Download the **0.4.2 beta Windows ZIP** from this repository's **Releases** page,
+extract it, and run `S1Optimizer-0.4.2-beta.exe`. No Python installation needed.
 Anycubic Slicer Next and its local profiles are required for profile discovery.
 The executable is unsigned; follow your normal Windows security policy.
 
-Download page: **[Windows app · 0.4.1 beta](https://github.com/Hello-dot-Jpg/MakerWorldToKobraS1/releases/tag/v0.4.1-beta)**.
+**[Download the Windows app · 0.4.2 beta](https://github.com/Hello-dot-Jpg/MakerWorldToKobraS1/releases/tag/v0.4.2-beta)**.
 
 1. Browse to a 3MF (or paste its path and press Enter).
 2. Discover profiles and select your nozzle, machine, process and filaments.
@@ -48,7 +48,7 @@ area and separate source/review panes. Community bundles and hardware options
 are expandable. Long forms support mouse-wheel and keyboard-focus scrolling;
 controls lock while work runs and recover their readonly states afterward.
 
-Latest release scope: [release notes](docs/RELEASE_NOTES_0.4.1.md).
+See the [0.4.2 release notes](docs/RELEASE_NOTES_0.4.2.md) for the adaptive-layer fix.
 
 Milestone 1 inspection/comparison, the Milestone 2 converter, Milestone 3
 material and ACE-slot handling, and a local desktop interface are implemented.

@@ -40,7 +40,7 @@ class AssignmentValidationTests(unittest.TestCase):
             source = make_3mf(Path(directory) / "linked.3mf", {}, {
                 "3D/3dmodel.model": model,
                 "Metadata/layer_heights_profile.txt":
-                    b"object_id=7|0;0.12;1;0.20;2;0.28\n",
+                    b"object_id=1|0;0.12;1;0.20;2;0.28\n",
             })
             warnings, blockers = audit_process_overrides(
                 source, set(), Decimal("0.12"), Decimal("0.28")

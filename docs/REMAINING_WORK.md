@@ -1,5 +1,18 @@
 # Remaining work (2026-10-01)
 
+## Local update - 2026-12-09
+
+Adaptive-layer linkage fixed in source: profile IDs are scene-object indexes,
+not mesh resource IDs. Component graphs/transforms/units are measured with
+bounded vertex streaming; invalid graphs, height overruns and ambiguous
+instances still block. 230 tests pass, including 11 new graph regressions;
+package verification passes. The vice-jaw export preserves both adaptive
+profiles byte-for-byte. This is static acceptance, not native slice/print proof.
+The fix is included in the 0.4.2 beta source. Native slicing of the vice-jaw
+project remains an acceptance check.
+
+Entries below describe earlier release history.
+
 User accepted plate warning for beta. Automatic plate selection remains known
 bug, no longer a beta blocking user decision. Windows portable executable
 built and smoke verified; see local CHECKPOINT for path/hash. Signing,

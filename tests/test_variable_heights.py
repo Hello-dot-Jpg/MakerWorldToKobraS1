@@ -23,8 +23,8 @@ class VariableHeightTests(unittest.TestCase):
     def test_missing_ambiguous_and_overrun_mesh_links_block(self):
         raw = b"object_id=8|0;0.12;1;0.2;2;0.28\n"
         for extents, phrase in (
-            ({}, "no matching mesh"),
-            ({8: (Decimal("2"), Decimal("2"))}, "multiple mesh"),
+            ({}, "no matching built model object"),
+            ({8: (Decimal("2"), Decimal("3"))}, "ambiguous Z extents"),
             ({8: (Decimal("1.9"),)}, "exceeds mesh"),
         ):
             with self.subTest(extents=extents):

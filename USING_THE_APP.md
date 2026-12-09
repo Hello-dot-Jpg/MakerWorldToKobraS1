@@ -12,8 +12,8 @@ that first.
 
 ## 1. Download and open the app
 
-[Open the download page](https://github.com/Hello-dot-Jpg/MakerWorldToKobraS1/releases/tag/v0.4.1-beta).
-Under **Assets**, download `S1Optimizer-0.4.1-beta-windows-x64.zip`. Do not
+[Open the download page](https://github.com/Hello-dot-Jpg/MakerWorldToKobraS1/releases/tag/v0.4.2-beta).
+Under **Assets**, download `S1Optimizer-0.4.2-beta-windows-x64.zip`. Do not
 download either file called **Source code**; those files are not the Windows
 app.
 
@@ -21,7 +21,7 @@ app.
 
 When the download is done, right-click the ZIP file and choose **Extract All**.
 Open the folder Windows made, then double-click
-`S1Optimizer-0.4.1-beta.exe`. Keep the licence files in that folder. You do not
+`S1Optimizer-0.4.2-beta.exe`. Keep the licence files in that folder. You do not
 need Python or a separate installer. Windows may show a security warning
 because the app is unsigned; follow your usual Windows security rules.
 

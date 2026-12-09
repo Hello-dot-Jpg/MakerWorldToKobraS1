@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation
 from pathlib import Path, PurePosixPath
 import xml.etree.ElementTree as ET
 
 from .archive import ThreeMFArchive
 from .constants import MAX_STRUCTURED_MEMBER_BYTES, MAX_XML_MEMBER_BYTES
 from .model_xml import parse_model_settings
+from .errors import InspectorError, PlanError
+from .plate_layout import _component_path
+from .stream_geometry import model_skeleton, mesh_vertices
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,11 +69,11 @@ def audit_variable_heights(
                 extents = object_extents.get(object_id, ())
                 if not extents:
                     blockers.append(
-                        detail + "; object id has no matching mesh resource in the 3MF"
+                        detail + "; object id has no matching built model object in the 3MF"
                     )
                 elif len(extents) != 1:
                     blockers.append(
-                        detail + "; object id matches multiple mesh resources with ambiguous extents"
+                        detail + "; model object has instances with ambiguous Z extents"
                     )
                 else:
                     endpoint, extent = positions[-1], extents[0]
@@ -98,37 +101,124 @@ def audit_variable_heights(
 
 
 def _mesh_extents_by_object_id(archive: ThreeMFArchive) -> dict[int, tuple[Decimal, ...]]:
-    """Collect direct-mesh Z extents keyed by package object id."""
-    found: dict[int, list[Decimal]] = {}
-    for member in archive.validate().members:
-        if not member.name.casefold().endswith(".model"):
-            continue
+    """Resolve BBS's one-based scene-object indexes, not package resource IDs.
+
+    Reviewed bbs_3mf.cpp imports profiles with model_object_index + 1; new
+    scene objects are created on the first build reference to each resource.
+    Follow scoped component links and measure streamed vertices after affine
+    transforms. Never retain a mesh tree or flatten/rewrite adaptive profiles.
+    """
+    units = {"micron": Decimal("0.001"), "millimeter": Decimal(1),
+             "centimeter": Decimal(10), "inch": Decimal("25.4"),
+             "foot": Decimal("304.8"), "meter": Decimal(1000)}
+    models = {}
+    cache = {}
+
+    def identity(value):
         try:
-            with archive.open_member(member.name, max_bytes=MAX_XML_MEMBER_BYTES) as stream:
-                current_id: int | None = None
-                minimum_z: Decimal | None = None
-                maximum_z: Decimal | None = None
-                for event, element in ET.iterparse(stream, events=("start", "end")):
-                    tag = _local_name(element.tag)
-                    if event == "start" and tag == "object":
-                        current_id = int(element.get("id", ""))
-                        minimum_z = maximum_z = None
-                    elif event == "start" and tag == "vertex" and current_id is not None:
-                        z_value = Decimal(element.get("z", ""))
-                        if not z_value.is_finite():
-                            raise ValueError("non-finite mesh vertex")
-                        minimum_z = z_value if minimum_z is None else min(minimum_z, z_value)
-                        maximum_z = z_value if maximum_z is None else max(maximum_z, z_value)
-                    elif event == "end" and tag == "object":
-                        if current_id is not None and current_id > 0 and minimum_z is not None:
-                            found.setdefault(current_id, []).append(maximum_z - minimum_z)
-                        current_id = None
-                        minimum_z = maximum_z = None
-                    if event == "end":
-                        element.clear()
-        except (ET.ParseError, UnicodeDecodeError, ValueError, InvalidOperation):
-            continue
-    return {object_id: tuple(extents) for object_id, extents in found.items()}
+            result = int(value)
+        except (ValueError, TypeError) as exc:
+            raise PlanError("Invalid resource object ID in variable-layer audit") from exc
+        if result < 1:
+            raise PlanError("Invalid resource object ID in variable-layer audit")
+        return result
+
+    def load(path):
+        if path not in models:
+            with archive.open_member(path, max_bytes=MAX_XML_MEMBER_BYTES) as stream:
+                root = ET.fromstring(model_skeleton(stream))
+            unit = root.get("unit", "millimeter")
+            if unit not in units:
+                raise PlanError("Unsupported model units in variable-layer audit")
+            resources = root.find("{*}resources")
+            objects = {}
+            for obj in resources.findall("{*}object") if resources is not None else ():
+                object_id = identity(obj.get("id"))
+                if object_id in objects:
+                    raise PlanError("Duplicate resource object ID in variable-layer audit")
+                objects[object_id] = obj
+            models[path] = root, objects, unit
+        return models[path]
+
+    def matrix(value):
+        if value is None:
+            value = "1 0 0 0 1 0 0 0 1 0 0 0"
+        try:
+            result = tuple(Decimal(v) for v in value.split())
+        except (ValueError, InvalidOperation) as exc:
+            raise PlanError("Invalid transform in variable-layer audit") from exc
+        if len(result) != 12 or not all(v.is_finite() for v in result):
+            raise PlanError("Invalid transform in variable-layer audit")
+        return result
+
+    def project(parent, transform):
+        # Compose only the final Z projection. This is exact affine vertex
+        # arithmetic, not rotated bounding-box approximations.
+        a, b, c, d = parent
+        m = transform
+        return (a*m[0] + b*m[1] + c*m[2],
+                a*m[3] + b*m[4] + c*m[5],
+                a*m[6] + b*m[7] + c*m[8],
+                a*m[9] + b*m[10] + c*m[11] + d)
+
+    def bounds(path, object_id, projection, ancestors, unit):
+        key = path, object_id
+        if key in ancestors or len(ancestors) >= 16:
+            raise PlanError("Cyclic or over-deep variable-layer component graph")
+        cache_key = key, projection
+        if cache_key in cache:
+            return cache[cache_key]
+        _, objects, child_unit = load(path)
+        if child_unit != unit:
+            raise PlanError("Mixed-unit component graph requires native variable-layer review")
+        if object_id not in objects:
+            raise PlanError("Missing component resource in variable-layer audit")
+        obj = objects[object_id]
+        mesh, components = obj.find("{*}mesh"), obj.find("{*}components")
+        if (mesh is None) == (components is None):
+            raise PlanError("Object must contain either mesh or components in variable-layer audit")
+        ranges = []
+        if mesh is not None:
+            low = high = None
+            with archive.open_member(path, max_bytes=MAX_XML_MEMBER_BYTES) as stream:
+                for vertex in mesh_vertices(stream, str(object_id)):
+                    xyz = tuple(Decimal(vertex.get(axis, "")) for axis in ("x", "y", "z"))
+                    if not all(v.is_finite() for v in xyz):
+                        raise PlanError("Non-finite mesh vertex in variable-layer audit")
+                    z = sum(v * factor for v, factor in zip(xyz, projection[:3])) + projection[3]
+                    low = z if low is None else min(low, z)
+                    high = z if high is None else max(high, z)
+            if low is None:
+                raise PlanError("Empty mesh in variable-layer audit")
+            ranges.append((low, high))
+        else:
+            for child in components.findall("{*}component"):
+                ranges.append(bounds(_component_path(child, path), identity(child.get("objectid")),
+                    project(projection, matrix(child.get("transform"))), ancestors | {key}, unit))
+            if not ranges:
+                raise PlanError("Empty component object in variable-layer audit")
+        result = min(r[0] for r in ranges), max(r[1] for r in ranges)
+        cache[cache_key] = result
+        return result
+
+    root_path = "3D/3dmodel.model"
+    root, _, root_unit = load(root_path)
+    build = root.find("{*}build")
+    if build is None:
+        raise PlanError("Missing build list in variable-layer audit")
+    scene_objects = {}
+    found = {}
+    for item in build.findall("{*}item"):
+        path = _component_path(item, root_path)
+        object_id = identity(item.get("objectid"))
+        key = path, object_id
+        index = scene_objects.setdefault(key, len(scene_objects) + 1)
+        transform = matrix(item.get("transform"))
+        # Absolute instance Z translation cannot change a model's height.
+        projection = (transform[2], transform[5], transform[8], Decimal(0))
+        low, high = bounds(path, object_id, projection, frozenset(), root_unit)
+        found.setdefault(index, set()).add((high - low) * units[root_unit])
+    return {index: tuple(sorted(extents)) for index, extents in found.items()}
 
 
 def audit_process_overrides(
@@ -144,7 +234,11 @@ def audit_process_overrides(
             warnings.append(f"Variable-layer data retained in {member.name}; review its heights for the selected nozzle")
             if basename == "layer_heights_profile.txt":
                 if object_extents is None:
-                    object_extents = _mesh_extents_by_object_id(archive)
+                    try:
+                        object_extents = _mesh_extents_by_object_id(archive)
+                    except (InspectorError, ET.ParseError, ValueError, DecimalException) as error:
+                        blockers.append(f"Cannot validate variable-layer object linkage: {error}")
+                        object_extents = {}
                 variable_warnings, variable_blockers = audit_variable_heights(
                     archive.read_member(member.name, max_bytes=MAX_STRUCTURED_MEMBER_BYTES),
                     minimum_height, maximum_height, object_extents,
